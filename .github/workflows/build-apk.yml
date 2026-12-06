@@ -1,0 +1,69 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Debug APK (arm64-v8a, armeabi-v7a, universal)
+    # Нативная библиотека собирается скриптом scripts/build-native-android.ps1,
+    # который рассчитан на Windows-тулчейн NDK, поэтому сборка идёт на windows-latest.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: native/tgwsproxy/go.mod
+          cache-dependency-path: native/tgwsproxy/go.sum
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install icon generator dependencies
+        shell: pwsh
+        run: |
+          py -m pip install --disable-pip-version-check -r ./scripts/requirements-ci.txt
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed: $LASTEXITCODE" }
+
+      - name: Show Android toolchain
+        shell: pwsh
+        run: |
+          Write-Host "ANDROID_HOME=$env:ANDROID_HOME"
+          Write-Host "ANDROID_NDK_ROOT=$env:ANDROID_NDK_ROOT"
+          go version
+
+      - name: Build debug APK
+        shell: pwsh
+        run: |
+          ./gradlew.bat assembleDebug --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw "Gradle build failed: $LASTEXITCODE" }
+
+      - name: List APKs
+        shell: pwsh
+        run: Get-ChildItem -Recurse app/build/outputs/apk -Filter *.apk | Select-Object FullName, Length
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tgwsproxy-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
